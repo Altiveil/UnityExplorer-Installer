@@ -1,0 +1,29 @@
+name: Bug report / 不具合
+description: Report detection, installation, or UI issues.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Installer version
+      placeholder: '0.2.0'
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 環境
+      description: Windows version, Unity version, Mono/IL2CPP, x86/x64, existing loader.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and expected behavior / 手順と期待する結果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / ログ
+      description: Redact personal paths and identifiers. Do not upload game files, saves, or account information.
+      render: text

@@ -1,0 +1,11 @@
+{
+  "name": "altiveil-unityexplorer-development",
+  "private": true,
+  "scripts": {
+    "format:check": "prettier --check \"desktop/frontend/*.{mjs,html,css}\"",
+    "test": "node --test desktop/frontend/state.test.mjs"
+  },
+  "devDependencies": {
+    "prettier": "3.8.1"
+  }
+}

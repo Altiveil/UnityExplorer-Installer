@@ -1,0 +1,274 @@
+{
+  "schema": 1,
+  "explorer_repo": "yukieiji/UnityExplorer",
+  "profiles": {
+    "melon-modern-mono": {
+      "backend": "mono",
+      "loader": "melon-modern",
+      "asset": "UnityExplorer.MelonLoader.Mono.zip",
+      "dll": "UnityExplorer.ML.Mono.dll",
+      "dependency": "UniverseLib.Mono.dll",
+      "prefix": "",
+      "provision": "melon"
+    },
+    "bep5-mono": {
+      "backend": "mono",
+      "loader": "bep5",
+      "asset": "UnityExplorer.BepInEx5.Mono.zip",
+      "dll": "UnityExplorer.BIE5.Mono.dll",
+      "dependency": "UniverseLib.Mono.dll",
+      "prefix": "BepInEx",
+      "provision": "bep5"
+    },
+    "bep6-mono": {
+      "backend": "mono",
+      "loader": "bep6",
+      "asset": "UnityExplorer.BepInEx6.Unity.Mono.zip",
+      "dll": "UnityExplorer.BIE6.Unity.Mono.dll",
+      "dependency": "UniverseLib.Mono.dll",
+      "prefix": "BepInEx",
+      "provision": "be"
+    },
+    "bep6-il2cpp": {
+      "backend": "il2cpp",
+      "loader": "bep6",
+      "asset": "UnityExplorer.BepInEx.Unity.IL2CPP.CoreCLR.zip",
+      "dll": "UnityExplorer.BIE.Unity.IL2CPP.CoreCLR.dll",
+      "dependency": "UniverseLib.BIE.IL2CPP.Interop.dll",
+      "prefix": "BepInEx",
+      "provision": "be"
+    },
+    "bep6-legacy-mono": {
+      "backend": "mono",
+      "loader": "bep6-legacy",
+      "asset": "UnityExplorer.BepInEx6.Mono.zip",
+      "dll": "UnityExplorer.BIE6.Mono.dll",
+      "dependency": "UniverseLib.Mono.dll",
+      "prefix": "BepInEx",
+      "provision": null
+    },
+    "bep6-legacy-interop": {
+      "backend": "il2cpp",
+      "loader": "bep6-legacy",
+      "asset": "UnityExplorer.BepInEx.IL2CPP.CoreCLR.zip",
+      "dll": "UnityExplorer.BIE.IL2CPP.CoreCLR.dll",
+      "dependency": "UniverseLib.BIE.IL2CPP.Interop.dll",
+      "prefix": "BepInEx",
+      "provision": null
+    },
+    "bep6-legacy-unhollower": {
+      "backend": "il2cpp",
+      "loader": "bep6-legacy",
+      "asset": "UnityExplorer.BepInEx.IL2CPP.zip",
+      "dll": "UnityExplorer.BIE.IL2CPP.dll",
+      "dependency": "UniverseLib.IL2CPP.Unhollower.dll",
+      "prefix": "BepInEx",
+      "provision": null
+    },
+    "melon-modern-il2cpp": {
+      "backend": "il2cpp",
+      "loader": "melon-modern",
+      "asset": "UnityExplorer.MelonLoader.IL2CPP.CoreCLR.zip",
+      "dll": "UnityExplorer.ML.IL2CPP.CoreCLR.dll",
+      "dependency": "UniverseLib.ML.IL2CPP.Interop.dll",
+      "prefix": "",
+      "provision": "melon"
+    },
+    "melon-legacy-il2cpp": {
+      "backend": "il2cpp",
+      "loader": "melon-legacy",
+      "asset": "UnityExplorer.MelonLoader.IL2CPP.zip",
+      "dll": "UnityExplorer.ML.IL2CPP.dll",
+      "dependency": "UniverseLib.IL2CPP.Unhollower.dll",
+      "prefix": "",
+      "provision": "melon-legacy"
+    },
+    "melon-legacy-mono": {
+      "backend": "mono",
+      "loader": "melon-legacy",
+      "asset": "UnityExplorer.MelonLoader.Mono.zip",
+      "dll": "UnityExplorer.ML.Mono.dll",
+      "dependency": "UniverseLib.Mono.dll",
+      "prefix": "",
+      "provision": "melon-legacy"
+    }
+  },
+  "default_explorer_source": "yukieiji",
+  "explorer_sources": {
+    "jettcodey-unity66": {
+      "label": "Unity 6.6 Mono互換構成",
+      "repo": "Jettcodey/UnityExplorer",
+      "tag": "v4.15.0",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-28",
+      "verification": "static-and-targeted-runtime",
+      "unity_from": [6000, 6],
+      "unity_before": [6000, 7],
+      "architectures": ["x64"],
+      "compat": "unity66-mono",
+      "loader_tag": "v0.7.3",
+      "loader_sha256": "5b2b2f3d1cd42b59ec886c5bdc2663edae87a0097a4f4a8f58c0965a99dda416",
+      "note": "Unity 6.6 Mono x64向け。UniverseLibへ64ビットシーンID互換処理を適用します。ゲームは同じフォルダーのAltiveil-Launch.exeから起動してください。個別ゲームの全機能を保証しません。",
+      "profiles": {
+        "melon-modern-mono": {
+          "sha256": "7ce0458052d575628578462a0125734418211a5c4d55ed2477741d6b472fb48f"
+        }
+      },
+      "native_scene_support": true
+    },
+    "yukieiji": {
+      "unity_before": [6000, 6],
+      "compatibility_limit_note": "この構成はUnity 6.6以降のMonoには対応していません。対応する専用構成を選択してください。",
+      "label": "標準フォーク",
+      "repo": "yukieiji/UnityExplorer",
+      "tag": "v4.13.6",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-27",
+      "verification": "static-only",
+      "note": "実行時の互換性はゲームごとに異なります。配置後に起動ログとゲーム内表示を確認してください。",
+      "profiles": {
+        "bep5-mono": {
+          "sha256": "42d30d01ec01e3e9a36fa6e925849453c8f30783bc8d95322c4e25e3a3e2767a"
+        },
+        "bep6-mono": {
+          "sha256": "c49633a826f4f1976aaee589bc793df57f29c94450815b51f9039894209a986a"
+        },
+        "bep6-il2cpp": {
+          "sha256": "dee2c456c0120ca90a0db9d677abe710b082ad1dd5c1004e956dc545230ece95"
+        },
+        "bep6-legacy-mono": {
+          "sha256": "eca47b878f7460a252a0b531b79923a928b34078819465233c9ec0e8fdb08b9d"
+        },
+        "bep6-legacy-interop": {
+          "sha256": "c42b8cb1e32895a05d45358c1c45ffdf0955d0261164649042aa6e0e5c14d4ba"
+        },
+        "bep6-legacy-unhollower": {
+          "sha256": "e2828e2f63c0a17d199293d9a9c3facc220191fb563c4cb059cd680dce047594"
+        },
+        "melon-modern-il2cpp": {
+          "sha256": "cece45c12fb954611f15667c663fecfafb4f80ff0af727b7067222e898c06939"
+        },
+        "melon-legacy-il2cpp": {
+          "sha256": "c9ab9e9059cf883fca05ede7ac1bc9a63e28541eb443be9949c22d6f6bbb89ed"
+        },
+        "melon-legacy-mono": {
+          "sha256": "a5c865b8972dc9dedf8720391b9bb1a25cc6dd4dbda0ceb781d7c90e6a84c833"
+        }
+      }
+    },
+    "sinai": {
+      "label": "原作・旧環境向け",
+      "repo": "sinai-dev/UnityExplorer",
+      "tag": "4.9.0",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-27",
+      "verification": "static-only",
+      "note": "ゲームを起動する検証は未実施です。",
+      "profiles": {
+        "bep5-mono": {
+          "sha256": "0a125bdeeb22bc9763e7a69e74862ba60e61b4ed0f1a90cc3bff0d7b51b09f00"
+        }
+      },
+      "unity_before": [
+        6000
+      ]
+    },
+    "aldelaro5": {
+      "label": "UI・コンソール拡張",
+      "repo": "aldelaro5/UnityExplorer",
+      "tag": "v5.0.2",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-27",
+      "verification": "static-only",
+      "note": "ゲームを起動する検証は未実施です。",
+      "profiles": {
+        "bep5-mono": {
+          "asset": "UnityExplorer.BepInEx5.Mono.zip",
+          "dll": "UnityExplorer.BepInEx5.Mono.dll",
+          "dependency": "UniverseLib.Mono.dll",
+          "extra_dependencies": [
+            "mcs.dll",
+            "Tomlet.dll"
+          ],
+          "sha256": "f847d6159e0c3ab10c91ebb4a245684f77bdf6266a77fad54f674a6e464cc33d"
+        },
+        "bep6-mono": {
+          "asset": "UnityExplorer.BepInEx6.Mono.zip",
+          "dll": "UnityExplorer.BepInEx6.Mono.dll",
+          "dependency": "UniverseLib.Mono.dll",
+          "extra_dependencies": [
+            "mcs.dll",
+            "Tomlet.dll"
+          ],
+          "sha256": "bc6fd9f7e148d2f5b111d9f3398bf7c1c6fdbf687ecbb6bd77496d1d04a46388"
+        },
+        "bep6-il2cpp": {
+          "asset": "UnityExplorer.BepInEx6.IL2CPP.zip",
+          "dll": "UnityExplorer.BepInEx6.IL2CPP.dll",
+          "dependency": "UniverseLib.IL2CPP.dll",
+          "extra_dependencies": [
+            "mcs.dll",
+            "Tomlet.dll"
+          ],
+          "sha256": "2eef236d694df4fa2a4f7482fe1e9699752f112bf209ff1c1655a94feb6b23e2"
+        }
+      },
+      "unity_before": [
+        6000
+      ]
+    },
+    "plus": {
+      "label": "UnityExplorerPlus",
+      "repo": "elidianesampaiotrabuco/UnityExplorerPlus",
+      "tag": "v1.3-plus",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-27",
+      "verification": "static-only",
+      "note": "ゲームを起動する検証は未実施です。",
+      "profiles": {
+        "bep5-mono": {
+          "sha256": "f144451c0bdff3f5b8afc1545f3b6ccdeaac2f546b2c66da88dcf590495beb7a"
+        },
+        "bep6-mono": {
+          "sha256": "4d8dd2a3edbea0d8c51afd7babdd5e1b6633857db793c38e010dabbf124cb5fb"
+        },
+        "bep6-il2cpp": {
+          "sha256": "99cb09d19f9e3b0f34408d9cb9f6579bb469355fb0add1d73eb413beac15463f"
+        },
+        "bep6-legacy-mono": {
+          "sha256": "fe318e8c814130977e82e2065117bc1352427346f6b01908b7005a561fba0bf7"
+        }
+      },
+      "unity_before": [
+        6000,
+        3
+      ]
+    },
+    "jettcodey": {
+      "unity_before": [6000, 6],
+      "compatibility_limit_note": "Unity 6.6 Monoの64ビットEntityIdでシーン変換が失敗します。Unity 6.3対応を6.6対応とみなせないため導入を停止します。",
+      "label": "Unity 6.3対応フォーク",
+      "repo": "Jettcodey/UnityExplorer",
+      "tag": "v4.15.0",
+      "license": "GPL-3.0",
+      "verified_on": "2026-11-27",
+      "verification": "static-only",
+      "note": "v4.15.0は統一ビルドです。独自Scene互換パッチは重ねません。Unity 6.6 Monoには専用構成を選択してください。",
+      "profiles": {
+        "bep5-mono": {
+          "sha256": "8bb8ccb0609d6ba89979c0fe3590f1abc8c573f418bd2421263198b051c839b9"
+        },
+        "bep6-mono": {
+          "sha256": "f657bd820d53cad24eacc5411007dcb0ee5c6c0f1724cb66659d38e376783caf"
+        },
+        "bep6-il2cpp": {
+          "sha256": "1344c600b8a0a88e876ec9f4a35af960f403a33f5d65987832c04ca7451de214"
+        },
+        "bep6-legacy-mono": {
+          "sha256": "9ccff2840a20c85b2269bfea06de151cbab9c97ebdcd5583d329852942ee0992"
+        }
+      },
+      "native_scene_support": true
+    }
+  }
+}

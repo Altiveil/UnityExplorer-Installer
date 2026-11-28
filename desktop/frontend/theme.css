@@ -1,0 +1,166 @@
+/* The viewport owns the layout; only long logs and dialog contents scroll. */
+:root {
+  color-scheme: dark;
+  color: #dce3df;
+  background: #191d1c;
+  --line: #56645d;
+  --green: #aad1b9;
+  --muted: #a0afa6;
+  --pale: #2d4237;
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+main {
+  height: 100dvh;
+  min-height: 0;
+  gap: 16px;
+}
+header,
+footer,
+.progress {
+  flex-shrink: 0;
+}
+.brand {
+  color: #a8bbb0;
+}
+.board {
+  min-height: 0;
+  background: #212725;
+  box-shadow: 0 10px 35px #0002;
+}
+.step {
+  flex-shrink: 0;
+}
+.tab {
+  background: #29312d;
+}
+.step-status {
+  color: #96a69b;
+}
+input,
+select {
+  background: #1b211e;
+  border-color: #4d5e53;
+}
+input::placeholder {
+  color: #98a59d;
+}
+button {
+  background: #2d3831;
+  border-color: #506256;
+}
+button:hover:enabled {
+  background: #3b4d40;
+  border-color: #8ca593;
+}
+button:disabled {
+  background: #282f2b;
+  border-color: #354039;
+  color: #7e8d83;
+}
+.quiet {
+  background: transparent;
+  border-color: transparent;
+  color: #b0c5b6;
+}
+.quiet:disabled {
+  background: transparent;
+  border-color: transparent;
+}
+.primary {
+  background: #9ac5a8;
+  border-color: #9ac5a8;
+  color: #152a1c;
+}
+.primary:hover:enabled {
+  background: #b3d9be;
+  border-color: #b3d9be;
+}
+.primary:disabled {
+  background: #303e34;
+  border-color: #303e34;
+  color: #91a697;
+}
+.version {
+  background: transparent;
+  border-color: #48574e;
+}
+.log-section {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.section-head,
+.log-footer {
+  flex-shrink: 0;
+}
+#log {
+  height: 0;
+  min-height: 0;
+  color: #b0c2b6;
+  scrollbar-width: thin;
+  scrollbar-color: #526b59 transparent;
+}
+#log time {
+  color: #90a197;
+}
+footer {
+  flex-direction: column;
+  gap: 10px;
+  font-size: 11px;
+  color: #a4b6a9;
+}
+#status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.credits {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #9aaca0;
+  font-size: 10px;
+  letter-spacing: 0.15px;
+}
+.progress {
+  background: #344239;
+}
+.error {
+  color: #f0ad9f !important;
+}
+dialog {
+  background: #242c27;
+  border-color: #657b6c;
+  box-shadow: 0 18px 90px #0006;
+}
+dialog::backdrop {
+  background: #101812aa;
+}
+.file-row {
+  border-color: #415047;
+}
+:focus-visible {
+  outline-color: #b3d9be;
+}
+@media (max-height: 780px) {
+  main {
+    padding-block: 16px;
+    gap: 12px;
+  }
+  .content {
+    padding-top: 11px;
+    padding-bottom: 12px;
+  }
+  .row {
+    margin-top: 9px;
+  }
+  h1 {
+    margin-top: 7px;
+  }
+  footer {
+    gap: 7px;
+  }
+}

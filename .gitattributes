@@ -1,0 +1,6 @@
+# Match .editorconfig on every checkout, including Windows CI.
+* text=auto eol=lf
+*.png binary
+*.exe binary
+*.dll binary
+*.zip binary
