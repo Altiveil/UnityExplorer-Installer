@@ -16,7 +16,7 @@ Unity開発者・MOD開発者が、調査・改変の権限を持つ環境でデ
 ### UnityExplorer — 導入するツール
 
 [![UnityExplorerのScene Explorer、Inspector、C# Console、Object Search](https://raw.githubusercontent.com/sinai-dev/UnityExplorer/master/img/preview.png)](https://github.com/sinai-dev/UnityExplorer/blob/master/img/preview.png)
-
+※画像はv0.3.0の物になります
 実行中のシーンやオブジェクトを探索し、プロパティの確認やC#コードの実行を行えます。
 
 画像出典：[sinai-dev / UnityExplorer](https://github.com/sinai-dev/UnityExplorer)<br>
