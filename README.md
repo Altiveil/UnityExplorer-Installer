@@ -19,7 +19,8 @@ Unity開発者・MOD開発者が、調査・改変の権限を持つ環境でデ
 
 実行中のシーンやオブジェクトを探索し、プロパティの確認やC#コードの実行を行えます。
 
-画像出典：[sinai-dev / UnityExplorer](https://github.com/sinai-dev/UnityExplorer)。本家が公開している紹介画像です。<br>
+画像出典：[sinai-dev / UnityExplorer](https://github.com/sinai-dev/UnityExplorer)<br>
+本家が公開している紹介画像です。<br>
 画面は使用するバージョンや構成によって異なります。
 
 ### Altiveil Installer — 導入を支援するアプリ
