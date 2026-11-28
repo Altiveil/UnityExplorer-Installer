@@ -19,13 +19,15 @@ Unity開発者・MOD開発者が、調査・改変の権限を持つ環境でデ
 
 実行中のシーンやオブジェクトを探索し、プロパティの確認やC#コードの実行を行えます。
 
-画像出典：[sinai-dev / UnityExplorer](https://github.com/sinai-dev/UnityExplorer)。本家が公開している紹介画像です。画面は使用するバージョンや構成によって異なります。
+画像出典：[sinai-dev / UnityExplorer](https://github.com/sinai-dev/UnityExplorer)。本家が公開している紹介画像です。<br>
+画面は使用するバージョンや構成によって異なります。
 
 ### Altiveil Installer — 導入を支援するアプリ
 
 <img src="docs/screenshots/wails.png" alt="Altiveil UnityExplorer Installerのゲーム選択・導入内容確認・インストール画面" width="420">
 
-ゲーム選択、導入内容の確認、インストールを3つのステップで進めます。画像はGUIの表示例です。
+ゲーム選択、導入内容の確認、インストールを3つのステップで進めます。<br>
+画像はGUIの表示例です。
 
 ## ダウンロード
 
