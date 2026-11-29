@@ -87,7 +87,8 @@ Scene Explorer、Inspector、C# Consoleなどを使って、実行中のシー�
 >
 > 原作リポジトリが公開している紹介画像です。画像をクリックすると元画像のページを開けます。
 >
-> **UnityExplorer自体の画面です。** Altiveil Installerの画面ではありません。表示はバージョンや構成によって異なります。
+> **UnityExplorer自体の画面です。** Altiveil Installerの画面ではありません。<br>
+> 表示はバージョンや構成によって異なります。
 
 ### Altiveil Installerの画面
 
