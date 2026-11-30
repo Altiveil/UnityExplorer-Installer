@@ -12,11 +12,11 @@ This checklist describes checks to perform before a release. It is not a record 
 
 ## Functional checks
 
-- Run the build's formatting, static-analysis, and automated test steps.
-- Check GUI selection, preview, confirmation, failure recovery, and log diagnosis.
-- Check that diagnostic failures preserve the appropriate preview or completion state.
-- Check installation and rollback in a disposable fixture; preserve unrelated and user-edited files.
-- Check packaged GUI/engine communication and CLI commands.
+- Run the build's formatting, expanded Ruff static-analysis (`B, UP, SIM, S`), Go `-race`/`vet`/Fuzz, and automated test steps.
+- Check GUI selection, preview, confirmation, failure recovery, structured diagnosis modal, and history inspection modal.
+- Check that diagnostic failures preserve the appropriate preview or completion state, and timed-out read-only calls release busy state cleanly.
+- Check installation, read-only attribute preservation, crash recovery, and rollback in disposable fixtures; preserve unrelated and user-edited files.
+- Check packaged GUI/engine communication and packaged CLI `inspect` / `plan` / `--replace` / `install` / `history` / `diagnose` / `rollback` commands.
 - Keep automated checks, native UI checks, and runtime compatibility checks distinct.
 
 ## Limits

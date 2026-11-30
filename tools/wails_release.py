@@ -109,10 +109,13 @@ def package():
             "assets/Unity66Patch.cs",
             "assets/Unity66Launcher.cs",
             "tests/test_core.py",
+            "tests/test_properties.py",
             "tests/Unity66SceneBridgeTests.cs",
             "tests/test_worker.py",
             "tools/wails_release.py",
             "tools/test_packaged_engine.py",
+            "tools/test_packaged_cli.py",
+            "tools/audit_catalog.py",
         )
     ]
     files += [
@@ -147,11 +150,16 @@ def package():
     # Personal engineering notes must never enter a release, even under docs/.
     files = [path for path in files if path.name.casefold() != "shiyou.md"]
     source = ROOT / "dist" / f"Altiveil-UnityExplorer-{__version__}-source.zip"
-    with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(set(files)):
+    with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in sorted(set(files), key=lambda p: p.relative_to(ROOT).as_posix()):
             if path.is_symlink() or not path.resolve().is_relative_to(ROOT.resolve()):
                 raise ValueError(f"Unexpected source path: {path}")
-            archive.write(path, "Altiveil-UnityExplorer/" + path.relative_to(ROOT).as_posix())
+            arcname = "Altiveil-UnityExplorer/" + path.relative_to(ROOT).as_posix()
+            info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, path.read_bytes())
     artifacts = [ROOT / "dist/Altiveil-UnityExplorer.exe", ROOT / "dist/ueinstall.exe", source]
     checksums = [
         hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name for path in artifacts

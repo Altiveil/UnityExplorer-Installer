@@ -20,12 +20,22 @@ Qt is not loaded or distributed. Python is bundled; the end user does not instal
 it. WebView2 is an OS runtime dependency. The GUI loads no remote page, script,
 font or analytics. Downloads occur only in the installation engine.
 
-The host calls a fixed operation allowlist through a private stdin/stdout pipe.
+The host calls a fixed operation allowlist (`hello`, `inspect`, `prepare`, `install`, `discard`, `diagnose`, `history`, `rollback`) through a private stdin/stdout pipe.
 It never invokes a shell. Request IDs bind responses and logs to the active call.
 The maximum request is 64 KiB; the maximum response frame is 32 MiB. Invalid
 framing closes the logical channel. There is no automatic retry of a mutation.
 Go's compare-and-swap rejects overlapping GUI operations, while an OS file lock
 serializes transactions from different installer processes targeting one game.
+
+Read-only and staging calls (`hello`, `inspect`, `diagnose`, `history`, `discard`,
+and `prepare`) enforce Go `CallContext` deadlines (90 s for fast checks, 360 s
+for `prepare`, matched inside Python by a shared 330 s `prepare` budget and
+`read1` chunked transfer deadlines). Timed-out read-only/staging calls explicitly
+terminate their bundled process tree and wait up to a bounded 5 s drain before
+releasing `busy`, and subsequent non-`install` calls can respawn a clean worker
+without re-authorizing consumed capability tokens. Windows Job Objects group child
+processes **without** `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so a GUI crash never
+terminates an in-flight `install` or `rollback` filesystem transaction.
 
 ## Invariants
 
@@ -41,20 +51,31 @@ set of files listed in P. The worker owns P; the GUI receives no staging paths.
 3. Before mutation, for every f in F, H(current(f)) equals P.before(f) and
    H(staged(f)) equals P.after(f). The game executable hash and detection result
    are revalidated. A mismatch requires a fresh preview.
-4. Backups are completed and verified before writes. Each destination is replaced
-   through a same-directory temporary file and os.replace. A journal records
-   progress intent and terminal status. An ordinary failure attempts rollback;
-   unsuccessful recovery is recorded as recovery-required.
-5. Journal status, ID, timestamp, executable location, file actions, unique paths
-   and SHA-256 syntax are validated before recovery. File destinations must be
-   regular files or absent; directories are not treated as missing files.
-   Rollback verifies every affected destination and backup before making changes.
-   A post-install user edit blocks rollback rather than being silently lost.
+4. Backups are completed and verified before writes, recording original
+   read-only flags (`before_readonly`) before snapshotting the journal. Regular
+   non-symlink files have read-only bits cleared before temporary write/replace,
+   transient Windows sharing/access locks (`WinError 5/32`) use bounded short
+   backoff, each destination is replaced through a same-directory temporary file
+   and `os.replace`, and rollback restores original read-only attributes. A
+   journal records progress intent and terminal status. An ordinary failure
+   attempts rollback; unsuccessful recovery is recorded as `recovery-required`.
+5. Journal status, ID, timestamp, executable location, file actions, unique paths,
+   optional `before_readonly` boolean, and SHA-256 syntax are validated before
+   recovery. File destinations must be regular files or absent; directories are
+   not treated as missing files. `history` inspects multi-generation chains and
+   lock activity non-destructively. Rollback verifies every affected destination
+   and backup before making changes. A post-install user edit blocks rollback
+   rather than being silently lost.
 6. Path traversal, Windows aliases, junctions, symlinks, duplicate ZIP paths,
-   unexpected payload roots, and bounded archive expansion are rejected.
+   file/directory collisions, unexpected payload roots, malformed custom catalogs,
+   and bounded archive expansion are rejected. `running_game` checks active
+   executables inside the transaction lock using Win32 `CreateToolhelp32Snapshot`.
 7. Installation success means file placement succeeded. Runtime success requires
-   the UnityExplorer initialization marker in a fresh game log; the UI does not
-   conflate these two predicates.
+   the UnityExplorer initialization marker in the newest loader session of a
+   fresh game log (isolating appended sessions and reporting launcher diagnostics
+   separately); the UI does not conflate these two predicates. Activity log
+   retention in the GUI enforces an 8 MiB UTF-8 byte budget so `SaveReport`
+   remains within its 16 MiB cap.
 
 ## Limitations
 

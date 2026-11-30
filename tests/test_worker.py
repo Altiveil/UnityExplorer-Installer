@@ -71,17 +71,21 @@ class WorkerTests(unittest.TestCase):
 
     def test_failed_install_consumes_token_and_cleans_stage(self):
         token = self.preview()["token"]
-        with patch("ueinstaller.worker.install", side_effect=InstallerError("failure")):
-            with self.assertRaises(InstallerError):
-                self.session.dispatch("install", {"token": token, "confirmed": True})
+        with (
+            patch("ueinstaller.worker.install", side_effect=InstallerError("failure")),
+            self.assertRaises(InstallerError),
+        ):
+            self.session.dispatch("install", {"token": token, "confirmed": True})
         self.assertIsNone(self.session.plan)
         self.plan.cleanup.assert_called_once()
 
     def test_inspection_error_still_revokes_preview(self):
         self.preview()
-        with patch("ueinstaller.worker.detect", side_effect=InstallerError("missing")):
-            with self.assertRaises(InstallerError):
-                self.session.dispatch("inspect", {"path": "missing"})
+        with (
+            patch("ueinstaller.worker.detect", side_effect=InstallerError("missing")),
+            self.assertRaises(InstallerError),
+        ):
+            self.session.dispatch("inspect", {"path": "missing"})
         self.assertIsNone(self.session.token)
         self.plan.cleanup.assert_called_once()
 

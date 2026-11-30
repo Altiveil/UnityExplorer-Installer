@@ -34,15 +34,40 @@ for (const slot of document.querySelectorAll("[data-icon]")) {
   slot.replaceWith(svg);
 }
 
+const logEncoder = new TextEncoder();
+const MAX_LOG_BYTES = 8 * 1024 * 1024;
+let entriesBytes = 0;
+
+function safeSlice(str, maxUnits) {
+  if (str.length <= maxUnits) return str;
+  const cut =
+    (str.charCodeAt(maxUnits - 1) & 0xfc00) === 0xd800
+      ? maxUnits - 1
+      : maxUnits;
+  return str.slice(0, cut);
+}
+
 function log(message) {
   const time = new Date().toLocaleTimeString("ja-JP", { hour12: false });
-  const text = String(message);
-  entries.push(`${time} ${text}`);
-  if (entries.length > 1000) entries.shift();
+  const raw = String(message);
+  const stored = raw.length > 32768 ? safeSlice(raw, 32768) + "…(省略)" : raw;
+  const visible =
+    raw.length > 4000
+      ? safeSlice(raw, 4000) + "…(表示省略・保存で確認可)"
+      : raw;
+  const line = `${time} ${stored}`;
+  const lineBytes = logEncoder.encode(line).length + 1;
+  entries.push(line);
+  entriesBytes += lineBytes;
+  while (entries.length > 1000 || entriesBytes > MAX_LOG_BYTES) {
+    const dropped = entries.shift();
+    entriesBytes -= logEncoder.encode(dropped).length + 1;
+    if (entries.length === 0) break;
+  }
   const row = document.createElement("p"),
     stamp = document.createElement("time");
   stamp.textContent = time;
-  row.append(stamp, document.createTextNode(text));
+  row.append(stamp, document.createTextNode(visible));
   $("log").append(row);
   while ($("log").childElementCount > 1000) $("log").firstChild.remove();
   $("log").scrollTop = $("log").scrollHeight;
@@ -316,6 +341,122 @@ function settings() {
     ],
   );
 }
+function showDiagnosis(result) {
+  modal(
+    "ログ診断結果",
+    (container) => {
+      container.append(node("p", result.note));
+      if (!result.logs?.length && !result.launchers?.length) {
+        container.append(
+          node(
+            "p",
+            "対応するログファイルが見つかりません。ゲームを一度起動してから再実行してください。",
+          ),
+        );
+        return;
+      }
+      for (const entry of result.logs ?? []) {
+        const block = node("div", undefined, "file-row");
+        block.append(node("b", entry.status), node("span", entry.path));
+        if (entry.session_isolated)
+          block.append(
+            node("small", "複数起動ログから最新セッションのみを解析しました。"),
+          );
+        if (entry.omitted_bytes > 0)
+          block.append(
+            node(
+              "small",
+              `サイズ上限により中間の ${entry.omitted_bytes} バイトを省略しました。`,
+            ),
+          );
+        for (const finding of entry.findings ?? [])
+          block.append(
+            node(
+              "p",
+              `[${finding.stage}/${finding.code}] ${finding.hint}`,
+              "error",
+            ),
+          );
+        for (const hint of entry.hints ?? []) {
+          if (!(entry.findings ?? []).some((f) => f.hint === hint))
+            block.append(node("p", hint, "error"));
+        }
+        if ((entry.error_lines ?? []).length)
+          block.append(node("pre", entry.error_lines.join("\n")));
+        container.append(block);
+      }
+      for (const launcher of result.launchers ?? []) {
+        const block = node("div", undefined, "file-row");
+        block.append(node("b", launcher.status), node("span", launcher.path));
+        for (const finding of launcher.findings ?? [])
+          block.append(
+            node(
+              "p",
+              `[${finding.stage}/${finding.code}] ${finding.hint}`,
+              "error",
+            ),
+          );
+        if ((launcher.error_lines ?? []).length)
+          block.append(node("pre", launcher.error_lines.join("\n")));
+        container.append(block);
+      }
+    },
+    [
+      {
+        label: "診断JSONを保存",
+        run: async () => {
+          await call("SaveReport", JSON.stringify(result, null, 2));
+        },
+      },
+    ],
+  );
+}
+function showHistories(result) {
+  modal(
+    "導入履歴と整合性",
+    (container) => {
+      if (result.lock_active)
+        container.append(
+          node(
+            "p",
+            "現在別の操作ロックが有効なため、遷移途中の履歴が含まれる場合があります。",
+            "error",
+          ),
+        );
+      if (!result.histories?.length) {
+        container.append(node("p", "このゲームに導入履歴はありません。"));
+        return;
+      }
+      for (const item of [...result.histories].reverse()) {
+        const row = node("div", undefined, "file-row");
+        row.append(node("b", item.status), node("span", item.id));
+        if ((item.issues ?? []).length) {
+          for (const issue of item.issues)
+            row.append(
+              node(
+                "p",
+                `[${issue.kind}] ${issue.path}: ${issue.detail}`,
+                "error",
+              ),
+            );
+        } else {
+          row.append(
+            node("small", "対象ファイルとバックアップの整合性は正常です。"),
+          );
+        }
+        container.append(row);
+      }
+    },
+    [
+      {
+        label: "履歴JSONを保存",
+        run: async () => {
+          await call("SaveReport", JSON.stringify(result, null, 2));
+        },
+      },
+    ],
+  );
+}
 function tools() {
   modal(
     "ログと復元",
@@ -331,6 +472,17 @@ function tools() {
         label: "ログ保存",
         run: async () => {
           await call("SaveReport", entries.join("\n"));
+        },
+      },
+      {
+        label: "履歴を確認",
+        run: async () => {
+          dialog.close();
+          if (!state.path.trim())
+            throw new Error("先にゲームを選択してください。");
+          const result = await execute("history", { path: state.path });
+          update({ type: "settled" });
+          showHistories(result);
         },
       },
       {
@@ -419,6 +571,7 @@ $("diagnose").onclick = handle(async () => {
   const result = await execute("diagnose", { path: state.path });
   update({ type: "settled" });
   log(JSON.stringify(result, null, 2));
+  showDiagnosis(result);
 });
 $("about").onclick = () =>
   modal("Altiveil · UnityExplorer Installer", (container) => {

@@ -39,6 +39,12 @@ jobs:
       - name: Test and build single-file executables
         shell: pwsh
         run: ./build.ps1
+      - name: Run Go race and fuzz smoke checks
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          go test -race ./internal/...
+          go test ./internal/engine -fuzz=FuzzClientCallFrames -fuzztime=10s -run=^$
       - name: Upload release-ready files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

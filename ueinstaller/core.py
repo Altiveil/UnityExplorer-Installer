@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import html
@@ -10,7 +11,6 @@ import re
 import shutil
 import stat
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -263,11 +263,94 @@ def detect(path):
     return Game(str(root), str(exe), str(data), backend, arch, unity, profile, version, warnings)
 
 
-def load_catalog(path=None):
-    value = json.loads(Path(path or resources() / "catalog.json").read_text(encoding="utf-8"))
-    if value.get("schema") != 1 or not value.get("profiles"):
+def validate_catalog(value):
+    if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] != 1:
         raise InstallerError("未対応カタログ形式です。")
+    profiles = value.get("profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        raise InstallerError("カタログのprofiles定義が不正です。")
+    for name, recipe in profiles.items():
+        if not isinstance(name, str) or not isinstance(recipe, dict):
+            raise InstallerError(f"カタログのプロファイル定義が不正です: {name}")
+        if recipe.get("backend") not in ("mono", "il2cpp"):
+            raise InstallerError(f"カタログのbackendが不正です: {name}")
+        for key in ("loader", "asset", "dll", "dependency", "prefix"):
+            if not isinstance(recipe.get(key), str):
+                raise InstallerError(f"カタログの必須項目({key})が不正です: {name}")
+        provision = recipe.get("provision")
+        if provision is not None and not isinstance(provision, str):
+            raise InstallerError(f"カタログのprovisionが不正です: {name}")
+    sources = value.get("explorer_sources")
+    if sources is None:
+        if not isinstance(value.get("explorer_repo"), str) or not value["explorer_repo"]:
+            raise InstallerError("カタログのexplorer_repo定義が不正です。")
+        return value
+    if not isinstance(sources, dict) or not sources:
+        raise InstallerError("カタログのexplorer_sources定義が不正です。")
+    for source_id, source in sources.items():
+        if not isinstance(source_id, str) or not isinstance(source, dict):
+            raise InstallerError(f"カタログの配布元定義が不正です: {source_id}")
+        if not isinstance(source.get("repo"), str) or not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source["repo"]
+        ):
+            raise InstallerError(f"カタログの配布元repo形式が不正です: {source_id}")
+        if not isinstance(source.get("tag"), str) or not source["tag"]:
+            raise InstallerError(f"カタログの配布元項目(tag)が不正です: {source_id}")
+        for bound in ("unity_from", "unity_before"):
+            limit = source.get(bound)
+            if limit is not None and (
+                not isinstance(limit, list)
+                or not limit
+                or any(type(part) is not int or part < 0 for part in limit)
+            ):
+                raise InstallerError(f"カタログのUnity範囲({bound})が不正です: {source_id}")
+        if (
+            source.get("unity_from") is not None
+            and source.get("unity_before") is not None
+            and tuple(source["unity_from"]) >= tuple(source["unity_before"])
+        ):
+            raise InstallerError(f"カタログのUnity範囲が逆転しています: {source_id}")
+        source_profiles = source.get("profiles")
+        if not isinstance(source_profiles, dict) or not source_profiles:
+            raise InstallerError(f"カタログの配布元profilesが不正です: {source_id}")
+        for profile_name, entry in source_profiles.items():
+            if profile_name not in profiles:
+                raise InstallerError(
+                    f"カタログの未定義プロファイル参照: {source_id}/{profile_name}"
+                )
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+            ):
+                raise InstallerError(
+                    f"カタログの配布元SHA-256が不正です: {source_id}/{profile_name}"
+                )
+            for override_key in ("asset", "dll", "dependency"):
+                if override_key in entry and (
+                    not isinstance(entry[override_key], str) or not entry[override_key]
+                ):
+                    raise InstallerError(
+                        f"カタログの上書き項目({override_key})が不正です: {source_id}/{profile_name}"
+                    )
+            if "extra_dependencies" in entry and (
+                not isinstance(entry["extra_dependencies"], list)
+                or any(
+                    not isinstance(item, str) or not item for item in entry["extra_dependencies"]
+                )
+            ):
+                raise InstallerError(
+                    f"カタログのextra_dependenciesが不正です: {source_id}/{profile_name}"
+                )
     return value
+
+
+def load_catalog(path=None):
+    try:
+        value = json.loads(Path(path or resources() / "catalog.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InstallerError("カタログJSONを読み込めません。") from error
+    return validate_catalog(value)
 
 
 def choose_profile(game, requested, catalog):
@@ -340,13 +423,29 @@ MAX_EXPANDED = 1536 * 1024 * 1024
 MAX_ENTRY = 512 * 1024 * 1024
 
 
-def copy_bounded(source, target, limit):
-    """Enforce the actual byte budget before writing each chunk."""
+def _set_remaining_timeout(source, remaining, cap=45.0):
+    sock = getattr(getattr(getattr(source, "fp", None), "raw", None), "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(min(cap, max(0.1, remaining)))
+
+
+def copy_bounded(source, target, limit, deadline=None):
+    """Enforce the actual byte budget and wall-clock deadline before writing each chunk."""
+    if limit < 0:
+        raise InstallerError("転送・展開容量の上限を超えました。")
+    reader = getattr(source, "read1", source.read)
     total, digest = 0, hashlib.sha256()
     while True:
-        chunk = source.read(min(TRANSFER_CHUNK, limit - total + 1))
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise InstallerError("転送が制限時間を超えました。")
+            _set_remaining_timeout(source, remaining)
+        chunk = reader(min(TRANSFER_CHUNK, limit - total + 1))
         if not chunk:
             return total, digest.hexdigest()
+        if deadline is not None and time.monotonic() > deadline:
+            raise InstallerError("転送が制限時間を超えました。")
         if len(chunk) > limit - total:
             raise InstallerError("転送・展開容量の上限を超えました。")
         target.write(chunk)
@@ -380,7 +479,11 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Downloads:
-    def __init__(self, cache=None, log=print):
+    MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024
+    STALE_PART_SECONDS = 24 * 60 * 60
+    LRU_GRACE_SECONDS = 10 * 60
+
+    def __init__(self, cache=None, log=print, deadline=None):
         self.cache = Path(
             cache
             or Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
@@ -388,20 +491,59 @@ class Downloads:
         )
         self.cache.mkdir(parents=True, exist_ok=True)
         self.log = log
+        self.deadline = deadline
+        self.prune_cache()
 
-    def transfer(self, url, target, limit):
+    def prune_cache(self, protect=None):
+        now = time.time()
+        for part in self.cache.glob("*.part"):
+            with contextlib.suppress(OSError):
+                if part.is_file() and now - part.stat().st_mtime > self.STALE_PART_SECONDS:
+                    part.unlink(missing_ok=True)
+        archives = []
+        total = 0
+        for item in self.cache.glob("*.zip"):
+            with contextlib.suppress(OSError):
+                if not item.is_file():
+                    continue
+                st = item.stat()
+                total += st.st_size
+                archives.append((st.st_mtime_ns, st.st_mtime, st.st_size, item))
+        if total <= self.MAX_CACHE_BYTES:
+            return
+        for _, mtime, size, item in sorted(archives):
+            if total <= self.MAX_CACHE_BYTES:
+                break
+            if protect is not None and item == protect:
+                continue
+            if now - mtime < self.LRU_GRACE_SECONDS:
+                continue
+            with contextlib.suppress(OSError):
+                item.unlink(missing_ok=True)
+                total -= size
+
+    def transfer(self, url, target, limit, max_seconds=240, deadline=None):
         validate_download_url(url)
         headers = {"User-Agent": f"Altiveil-UnityExplorer/{__version__}"}
         if urllib.parse.urlparse(url).hostname == "api.github.com":
             headers["Accept"] = "application/vnd.github+json"
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.build_opener(SecureRedirect()).open(req, timeout=45) as response:
+        shared_deadline = self.deadline if deadline is None else deadline
+        effective_deadline = time.monotonic() + max_seconds
+        if shared_deadline is not None:
+            effective_deadline = min(effective_deadline, shared_deadline)
+        remaining = effective_deadline - time.monotonic()
+        if remaining <= 0:
+            raise InstallerError("転送が制限時間を超えました。")
+        with urllib.request.build_opener(SecureRedirect()).open(
+            req, timeout=min(45.0, max(0.1, remaining))
+        ) as response:
             validate_download_url(response.url)
-            return copy_bounded(response, target, limit)
+            return copy_bounded(response, target, limit, deadline=effective_deadline)
 
-    def fetch(self, url, limit=16 * 1024 * 1024):
+    def fetch(self, url, limit=16 * 1024 * 1024, deadline=None):
         target = io.BytesIO()
-        self.transfer(url, target, limit)
+        self.transfer(url, target, limit, max_seconds=30, deadline=deadline)
         return target.getvalue()
 
     def release(self, repo, tag="latest"):
@@ -447,6 +589,10 @@ class Downloads:
                 os.replace(temp, path)
             finally:
                 temp.unlink(missing_ok=True)
+            self.prune_cache(protect=path)
+        else:
+            with contextlib.suppress(OSError):
+                os.utime(path, None)
         return path
 
     def loader(self, recipe, game, tag):
@@ -476,9 +622,12 @@ class Downloads:
                     rf"BepInEx-Unity\.{runtime}-win-{game.arch}-6\.[\w.+-]+-be\.(\d+)\+[^/]+\.zip",
                     name,
                 )
-                if match and urllib.parse.urlparse(full).hostname == "builds.bepinex.dev":
-                    if tag == "latest" or tag == match[1]:
-                        choices.append((int(match[1]), full, name))
+                if (
+                    match
+                    and urllib.parse.urlparse(full).hostname == "builds.bepinex.dev"
+                    and (tag == "latest" or tag == match[1])
+                ):
+                    choices.append((int(match[1]), full, name))
             if not choices:
                 raise InstallerError(
                     "対応するBepInEx 6 BEを取得できません。ビルド番号または手動ZIPを指定してください。"
@@ -522,20 +671,35 @@ def allowed_payload(relative, role, recipe):
     )
 
 
-def unpack(archive, stage, role, recipe):
-    output, seen = {}, set()
+def unpack(archive, stage, role, recipe, deadline=None):
+    output, seen, seen_dirs = {}, set(), set()
     expanded = 0
     with zipfile.ZipFile(archive) as z:
         entries = z.infolist()
         if len(entries) > 20000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
             raise InstallerError("ZIP展開サイズ/ファイル数が上限を超えています。")
         for entry in entries:
-            if entry.is_dir():
-                continue
             if stat.S_ISLNK(entry.external_attr >> 16):
                 raise InstallerError("ZIP内のシンボリックリンクは許可しません。")
-            name = entry.filename.replace("\\", "/")
+            name = (
+                entry.filename.replace("\\", "/").rstrip("/")
+                if entry.is_dir()
+                else entry.filename.replace("\\", "/")
+            )
+            if not name:
+                continue
             safe_path(stage, name)
+            if entry.is_dir():
+                dir_rel = (
+                    (recipe["prefix"] + "/" if role == "explorer" and recipe["prefix"] else "")
+                    + name
+                ).casefold()
+                if dir_rel in seen:
+                    raise InstallerError(
+                        f"ZIP内でファイルとフォルダーのパスが衝突しています: {name}"
+                    )
+                seen_dirs.add(dir_rel)
+                continue
             # UE ZIP root documentation is not a plugin payload.
             if (
                 role == "explorer"
@@ -548,13 +712,26 @@ def unpack(archive, stage, role, recipe):
             ) + name
             if not allowed_payload(relative, role, recipe):
                 raise InstallerError(f"想定外の配布物パス: {relative}")
-            if relative.casefold() in seen:
+            key = relative.casefold()
+            if key in seen:
                 raise InstallerError(f"ZIP内の重複パス: {relative}")
-            seen.add(relative.casefold())
+            parents = [
+                p.as_posix().casefold()
+                for p in PurePosixPath(relative).parents
+                if p.as_posix() != "."
+            ]
+            if key in seen_dirs or any(parent in seen for parent in parents):
+                raise InstallerError(
+                    f"ZIP内でファイルとフォルダーのパスが衝突しています: {relative}"
+                )
+            seen.add(key)
+            seen_dirs.update(parents)
             dest = safe_path(stage, relative)
             dest.parent.mkdir(parents=True, exist_ok=True)
             with z.open(entry) as src, dest.open("xb") as target:
-                count, _ = copy_bounded(src, target, min(MAX_ENTRY, MAX_EXPANDED - expanded))
+                count, _ = copy_bounded(
+                    src, target, min(MAX_ENTRY, MAX_EXPANDED - expanded), deadline=deadline
+                )
                 if count != entry.file_size:
                     raise InstallerError("ZIPの申告サイズと実展開サイズが一致しません。")
                 expanded += count
@@ -643,7 +820,8 @@ def prepare(
     guards = {}
     warnings.append("配布物の静的検査とゲーム内の動作確認は別です。実行時の互換性は未保証です。")
     try:
-        client = Downloads(log=log)
+        deadline = time.monotonic() + 330
+        client = Downloads(log=log, deadline=deadline)
         roles = ["explorer"] if game.profile else ["loader", "explorer"]
         if game.profile and loader_zip:
             raise InstallerError("既存ローダーがあるためloader-zipは指定できません。")
@@ -677,7 +855,7 @@ def prepare(
                 if explorer.get("note"):
                     warnings.append(explorer["note"])
             sources.append(info)
-            extracted = unpack(archive, stage / role, role, recipe)
+            extracted = unpack(archive, stage / role, role, recipe, deadline=deadline)
             if role == "loader":
                 proxy = extracted.get("winhttp.dll") or extracted.get("version.dll")
                 if pe_arch(proxy) != game.arch:
@@ -772,23 +950,62 @@ def prepare(
 def running_game(exe):
     if os.name != "nt":
         return False
-    # JSON via an environment variable avoids shell interpolation of user paths.
-    env = dict(os.environ, UE_INSTALLER_EXE=str(exe))
-    # Include DOS aliases by conservatively matching the executable name.
-    code = "$p=$env:UE_INSTALLER_EXE; @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {$_.Name -eq [IO.Path]::GetFileName($p)}).Count"
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", code],
-        capture_output=True,
-        text=True,
-        env=env,
-        creationflags=0x08000000,
-        timeout=30,
-    )
-    if result.returncode:
-        raise InstallerError(
-            "ゲーム起動状態を確認できません。管理権限やCIMサービスを確認してください。"
-        )
-    return int(result.stdout.strip()) > 0
+    import ctypes.wintypes as wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    target = Path(exe).name.casefold()
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    invalid_handle = ctypes.c_void_p(-1).value
+    snap = invalid_handle
+    for _ in range(5):
+        snap = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+        if snap is not None and snap != invalid_handle:
+            break
+        if ctypes.get_last_error() != 24:
+            break
+    if snap is None or snap == invalid_handle:
+        raise InstallerError("ゲーム起動状態を確認できません（プロセス一覧取得に失敗しました）。")
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            err = ctypes.get_last_error()
+            if err == 18:
+                return False
+            raise InstallerError(f"ゲーム起動状態を確認できません（Win32 error: {err}）。")
+        while True:
+            # Include DOS aliases by conservatively matching the executable name.
+            if entry.szExeFile.casefold() == target:
+                return True
+            if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                err = ctypes.get_last_error()
+                if err == 18:
+                    return False
+                raise InstallerError(f"ゲーム起動状態を確認できません（Win32 error: {err}）。")
+    finally:
+        kernel32.CloseHandle(snap)
 
 
 class Lock:
@@ -879,6 +1096,8 @@ def validate_manifest(root, path, manifest):
         expected = "unchanged" if before == after else "add" if before is None else "replace"
         if row.get("action") != expected:
             raise ValueError("File action contradicts its hashes")
+        if "before_readonly" in row and type(row["before_readonly"]) is not bool:
+            raise ValueError("Invalid readonly metadata")
 
 
 def current_hash(path):
@@ -905,21 +1124,29 @@ def rollback_manifest(root, path, manifest):
         backup = safe_path(path.parent, "backup/" + row["path"]) if row["before"] else None
         if backup and (not backup.is_file() or sha(backup) != row["before"]):
             raise InstallerError(f"バックアップが不正です: {row['path']}")
-        operations.append((dest, backup, row["before"]))
+        if backup:
+            operations.append((dest, backup, row["before"], bool(row.get("before_readonly"))))
+        else:
+            operations.append((dest, None, None, False))
     manifest["status"] = "rolling-back"
     write_json(path, manifest)
-    for dest, backup, expected_hash in reversed(operations):
+    for dest, backup, expected_hash, was_readonly in reversed(operations):
         if backup:
             temp = dest.with_name(dest.name + ".ue-restore-" + uuid.uuid4().hex)
             try:
                 shutil.copy2(backup, temp)
+                ensure_writable(temp)
                 flush_file(temp)
                 if sha(temp) != expected_hash:
                     raise InstallerError(f"復元コピーの検証に失敗しました: {dest}")
-                os.replace(temp, dest)
+                ensure_writable(dest)
+                replace_with_retry(temp, dest)
+                restore_readonly(dest, was_readonly)
             finally:
+                ensure_writable(temp)
                 temp.unlink(missing_ok=True)
         else:
+            ensure_writable(dest)
             dest.unlink()
     manifest["status"] = "rolled-back"
     write_json(path, manifest)
@@ -927,13 +1154,13 @@ def rollback_manifest(root, path, manifest):
 
 def install(plan, replace=False, log=print):
     root = Path(plan.game.root)
-    if running_game(plan.game.exe):
-        raise InstallerError("ゲームを終了してから導入してください。")
     if any(r["action"] == "replace" for r in plan.files) and not replace:
         raise InstallerError(
             "既存ファイルの置換があります。プレビューを確認し、置換を許可してください（CLI: --replace）。"
         )
     with Lock(root):
+        if running_game(plan.game.exe):
+            raise InstallerError("ゲームを終了してから導入してください。")
         if any(
             v["status"] in ("installing", "rolling-back", "recovery-required")
             for _, v in histories(root)
@@ -956,17 +1183,20 @@ def install(plan, replace=False, log=print):
         ident = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
         history = safe_path(root, ".ue-installer/history/" + ident)
         history.mkdir(parents=True)
-        manifest = plan.public() | {"id": ident, "status": "installing", "created": time.time()}
         path = history / "manifest.json"
-        # Complete backups before recording a mutable transaction.
+        # Complete backups and record original read-only flags before deep-copying plan.public().
         for row in plan.files:
             if row["action"] == "replace":
+                src_dest = safe_path(root, row["path"])
+                row["before_readonly"] = is_readonly_file(src_dest)
                 backup = safe_path(history, "backup/" + row["path"])
                 backup.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(safe_path(root, row["path"]), backup)
+                shutil.copy2(src_dest, backup)
+                ensure_writable(backup)
                 flush_file(backup)
                 if sha(backup) != row["before"]:
                     raise InstallerError("バックアップ検証に失敗しました。")
+        manifest = plan.public() | {"id": ident, "status": "installing", "created": time.time()}
         write_json(path, manifest)
         try:
             for row in plan.files:
@@ -977,11 +1207,14 @@ def install(plan, replace=False, log=print):
                 temp = dest.with_name(dest.name + ".ue-install-" + ident)
                 try:
                     shutil.copy2(row["source"], temp)
+                    ensure_writable(temp)
                     flush_file(temp)
                     if sha(temp) != row["after"]:
                         raise InstallerError("コピー後のSHA-256が一致しません。")
-                    os.replace(temp, dest)
+                    ensure_writable(dest)
+                    replace_with_retry(temp, dest)
                 finally:
+                    ensure_writable(temp)
                     temp.unlink(missing_ok=True)
                 log(f"{row['action']}: {row['path']}")
             manifest["status"] = "installed"
@@ -1004,6 +1237,136 @@ def install(plan, replace=False, log=print):
     }
 
 
+def probe_lock_active(root):
+    try:
+        with Lock(root):
+            return False
+    except InstallerError:
+        return True
+
+
+def inspect_histories(root):
+    """Read-only generation-chain inspection of installation journals and backups."""
+    root = Path(root).absolute()
+    base = safe_path(root, ".ue-installer/history")
+    if not base.exists():
+        return {"lock_active": probe_lock_active(root), "histories": []}
+    lock_active = probe_lock_active(root)
+    parsed, records = [], []
+    for path in sorted(base.glob("*/manifest.json")):
+        try:
+            safe_path(root, path.relative_to(root).as_posix())
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            validate_manifest(root, path, manifest)
+            parsed.append((path, manifest))
+        except (OSError, ValueError, TypeError, KeyError, InstallerError) as error:
+            records.append(
+                {
+                    "id": path.parent.name,
+                    "manifest": str(path),
+                    "status": "invalid-manifest",
+                    "created": 0,
+                    "issues": [
+                        {"path": path.name, "kind": "invalid-manifest", "detail": str(error)}
+                    ],
+                }
+            )
+    parsed.sort(key=lambda item: (item[1]["created"], item[1]["id"]))
+    active = [item for item in parsed if item[1]["status"] != "rolled-back"]
+    next_before = {}
+    for idx, (_, manifest) in enumerate(active):
+        for row in manifest["files"]:
+            if row["action"] == "unchanged":
+                continue
+            key = row["path"].casefold()
+            for later_idx in range(idx + 1, len(active)):
+                match = next(
+                    (
+                        r
+                        for r in active[later_idx][1]["files"]
+                        if r["action"] != "unchanged" and r["path"].casefold() == key
+                    ),
+                    None,
+                )
+                if match is not None:
+                    next_before[(manifest["id"], key)] = match["before"]
+                    break
+    for path, manifest in parsed:
+        issues = []
+        is_active = manifest["status"] != "rolled-back"
+        for row in manifest["files"]:
+            if row["action"] == "unchanged":
+                continue
+            key = row["path"].casefold()
+            if is_active:
+                if (manifest["id"], key) in next_before:
+                    expected_next = next_before[(manifest["id"], key)]
+                    if expected_next != row["after"]:
+                        issues.append(
+                            {
+                                "path": row["path"],
+                                "kind": "chain-mismatch",
+                                "detail": "superseded generation before-hash mismatch",
+                            }
+                        )
+                else:
+                    try:
+                        dest = safe_path(root, row["path"])
+                        current = current_hash(dest)
+                        if current not in (row["before"], row["after"]):
+                            issues.append(
+                                {
+                                    "path": row["path"],
+                                    "kind": "drifted",
+                                    "detail": "destination modified externally",
+                                }
+                            )
+                    except (OSError, InstallerError) as error:
+                        issues.append(
+                            {
+                                "path": row["path"],
+                                "kind": "non-regular-file",
+                                "detail": str(error),
+                            }
+                        )
+            if row["before"] is not None:
+                try:
+                    backup = safe_path(path.parent, "backup/" + row["path"])
+                    if not backup.is_file():
+                        issues.append(
+                            {
+                                "path": row["path"],
+                                "kind": "missing-backup",
+                                "detail": "backup missing",
+                            }
+                        )
+                    elif sha(backup) != row["before"]:
+                        issues.append(
+                            {
+                                "path": row["path"],
+                                "kind": "backup-hash-mismatch",
+                                "detail": "backup hash mismatch",
+                            }
+                        )
+                except (OSError, InstallerError) as error:
+                    issues.append(
+                        {"path": row["path"], "kind": "non-regular-file", "detail": str(error)}
+                    )
+        records.append(
+            {
+                "id": manifest["id"],
+                "manifest": str(path),
+                "status": manifest["status"],
+                "created": manifest["created"],
+                "issues": issues,
+            }
+        )
+    return {
+        "lock_active": lock_active,
+        "histories": sorted(records, key=lambda item: (item.get("created", 0), item.get("id", ""))),
+    }
+
+
 def rollback(root):
     root = Path(root).absolute()
     with Lock(root):
@@ -1020,6 +1383,53 @@ def rollback(root):
         "manifest": str(path),
         "note": "起動後にゲームやローダーが生成した設定・ログは保持します。",
     }
+
+
+def is_readonly_file(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(st.st_mode) and not bool(st.st_mode & stat.S_IWRITE)
+
+
+def ensure_writable(path):
+    """Clear read-only bit on regular non-symlink files so they can be replaced or removed."""
+    target = Path(path)
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(st.st_mode):
+        return
+    if not (st.st_mode & stat.S_IWRITE):
+        os.chmod(target, st.st_mode | stat.S_IWRITE)
+
+
+def restore_readonly(path, readonly):
+    if not readonly:
+        return
+    target = Path(path)
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        return
+    if stat.S_ISREG(st.st_mode) and (st.st_mode & stat.S_IWRITE):
+        os.chmod(target, st.st_mode & ~stat.S_IWRITE)
+
+
+def replace_with_retry(src, dst):
+    """Retry transient Windows AV sharing/access locks during atomic file replacement."""
+    delays = (0.05, 0.1, 0.2, 0.4, 0.8) if os.name == "nt" else ()
+    for delay in delays:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+    os.replace(src, dst)
 
 
 def flush_file(path):
@@ -1134,6 +1544,13 @@ def log_findings(text):
             "ローダーとゲーム内Monoの組合せを確認してください。"
             "これだけでゲームのMonoが破損しているとは断定できません。",
         )
+    if "Alias cleanup failed:" in text:
+        add(
+            "launcher-alias-cleanup-failed",
+            "launcher",
+            "Altiveil-Launch.exeによる一時ドライブ割り当ての解除に失敗した記録があります。"
+            "不要なドライブ割り当てが残っている場合はOS再起動または手動確認を行ってください。",
+        )
     return findings
 
 
@@ -1161,14 +1578,73 @@ def player_log_path(root):
         return None
 
 
+SESSION_BANNER_RE = re.compile(
+    r"(?m)^\ufeff?(?:\[Message:\s*BepInEx\]\s*BepInEx\s+\d|\[[\d:.]+\]\s*(?:\[MelonLoader\]\s*)?MelonLoader\s+v|MelonLoader\s+v\d)"
+)
+
+
+def read_latest_session(path, window=512 * 1024, scan_limit=4 * 1024 * 1024):
+    """Read backward from EOF to isolate the newest loader session, or keep head+tail when no banner exists."""
+    with path.open("rb") as f:
+        info = os.fstat(f.fileno())
+        size = info.st_size
+        start = max(0, size - min(size, scan_limit))
+        f.seek(start)
+        raw = f.read(size - start)
+        text = raw.decode("utf-8", "replace").lstrip("\ufeff")
+        markers = list(SESSION_BANNER_RE.finditer(text))
+        if markers:
+            latest = text[markers[-1].start() :]
+            isolated = len(markers) > 1 or markers[-1].start() > 0
+            latest_bytes = latest.encode("utf-8")
+            if len(latest_bytes) > window:
+                latest = latest_bytes[-window:].decode("utf-8", "replace")
+                used_bytes = window
+            else:
+                used_bytes = len(latest_bytes)
+            return info, latest, isolated, max(0, size - used_bytes)
+        f.seek(0)
+        head = f.read(256 * 1024)
+        f.seek(max(len(head), size - 256 * 1024))
+        tail = f.read(256 * 1024) if size > len(head) else b""
+    combined = (head + b"\n" + tail).decode("utf-8", "replace")
+    return info, combined, False, max(0, size - len(head) - len(tail))
+
+
+def read_latest_launcher_log(path):
+    with path.open("rb") as f:
+        info = os.fstat(f.fileno())
+        f.seek(max(0, info.st_size - 64 * 1024))
+        text = f.read(64 * 1024).decode("utf-8", "replace").lstrip("\ufeff")
+    markers = list(re.finditer(r"(?m)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", text))
+    latest = text[markers[-1].start() :] if markers else text
+    errors = [
+        line[:700]
+        for line in latest.splitlines()
+        if "Alias cleanup failed:" in line or "Launcher failed:" in line
+    ]
+    return {
+        "path": str(path),
+        "modified": info.st_mtime,
+        "findings": log_findings(latest),
+        "error_lines": list(dict.fromkeys(errors))[:20],
+        "status": "launcher-warning" if errors else "launcher-ok",
+    }
+
+
 def diagnose(root):
     root = Path(root).absolute()
     results = []
+    launchers = []
     active = [v for _, v in histories(root) if v["status"] == "installed"]
     installed = active[-1]["created"] if active else 0
     paths = [
         safe_path(root, relative)
-        for relative in ("BepInEx/LogOutput.log", "BepInEx/LogOutput.txt", "MelonLoader/Latest.log")
+        for relative in (
+            "BepInEx/LogOutput.log",
+            "BepInEx/LogOutput.txt",
+            "MelonLoader/Latest.log",
+        )
     ]
     # Early Harmony failures happen before LogOutput.log exists. Only the newest
     # preloader report is relevant; old reports remain available on disk.
@@ -1182,12 +1658,7 @@ def diagnose(root):
     for path in paths:
         if not path.is_file():
             continue
-        with path.open("rb") as f:
-            info = os.fstat(f.fileno())
-            head = f.read(256 * 1024)
-            f.seek(max(len(head), info.st_size - 256 * 1024))
-            tail = f.read(256 * 1024) if info.st_size > len(head) else b""
-        text = (head + b"\n" + tail).decode("utf-8", "replace")
+        info, text, session_isolated, omitted = read_latest_session(path)
         errors = [
             line[:700]
             for line in text.splitlines()
@@ -1209,12 +1680,13 @@ def diagnose(root):
             hints.append(
                 "シーン検出のフォールバック警告。UI初期化と実際のシーン一覧を確認してください。"
             )
-        stale = info.st_mtime < installed
+        stale = (info.st_mtime + 2.0) < installed
         results.append(
             {
                 "path": str(path),
                 "modified": info.st_mtime,
-                "omitted_bytes": max(0, info.st_size - len(head) - len(tail)),
+                "omitted_bytes": omitted,
+                "session_isolated": session_isolated,
                 "stale": stale,
                 "ui_initialized": initialized,
                 "error_lines": list(dict.fromkeys(errors))[:20],
@@ -1229,7 +1701,11 @@ def diagnose(root):
                 else "not-confirmed",
             }
         )
+    launch_log = safe_path(root, ".ue-installer/launch.log")
+    if launch_log.is_file():
+        launchers.append(read_latest_launcher_log(launch_log))
     return {
         "logs": results,
+        "launchers": launchers,
         "note": "画面操作は未検証です。ログがない/古い場合はゲームを手動起動してから再診断してください。",
     }

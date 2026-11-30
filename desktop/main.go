@@ -51,14 +51,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	service := &Service{client: client}
+	service := &Service{
+		client: client,
+		startClient: func() (*engine.Client, error) {
+			return engine.Start(worker)
+		},
+	}
+	defer service.Close()
 	app := application.New(application.Options{
 		Name:        "Altiveil UnityExplorer Installer",
 		Description: "UnityExplorer installation and recovery by Altiveil",
 		Services:    []application.Service{application.NewService(service)},
 		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(frontend)},
 		ShouldQuit:  func() bool { return !service.busy.Load() },
-		OnShutdown:  func() { client.Close() },
+		OnShutdown:  func() { _ = service.Close() },
 	})
 	service.app = app
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{

@@ -4,12 +4,17 @@
    UI and Windows executable metadata derive their version from that source.
 2. Install `requirements-build.txt` into a clean Python 3.12 x64 environment,
    plus Go 1.26+ and Node.js 24+.
-3. Run `./build.ps1`. It tests the engine, protocol and frontend state, embeds license
-   files, builds both single-file EXEs, and creates a clean source ZIP and hashes.
+3. Run `./build.ps1`. It tests the engine (including subprocess crash-boundary
+   and boundary/property checks), Go host/engine race checks, protocol and
+   frontend state, embeds license files, builds both single-file EXEs, exercises
+   both the packaged engine and packaged CLI (`tools/test_packaged_cli.py`), and
+   creates a deterministic source ZIP (`create_system=3`, fixed timestamp) and hashes.
 4. Copy **only** `dist/Altiveil-UnityExplorer.exe` to an otherwise empty folder
-   and launch it. Check selection, preview, error recovery, and dialogs. The GUI
-   must not require an `_internal` folder or an installed Python runtime.
-5. Verify `dist/ueinstall.exe --version` and the SHA-256 checksums. Test an
+   and launch it. Check selection, preview, error recovery, structured diagnosis,
+   and history dialogs. The GUI must not require an `_internal` folder or an
+   installed Python runtime.
+5. Verify `dist/ueinstall.exe --version`, `history`, and the SHA-256 checksums.
+   Optionally run `tools/audit_catalog.py` (opt-in network audit) and test an
    isolated game copy for any changes to installation/compatibility behavior.
 6. Create the GitHub repository from the generated source ZIP, which excludes
    legacy Qt assets and local validation files. Inspect tracked files first. The included

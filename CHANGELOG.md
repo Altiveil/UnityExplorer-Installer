@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 — Reliability, diagnostics, and verification
+
+- Replace external PowerShell/CIM process checks with direct Win32 `CreateToolhelp32Snapshot` enumeration inside the transaction lock.
+- Enforce wall-clock deadlines across chunked network transfers (`read1` + socket timeout tightening), single-budget `prepare` execution, and Go `CallContext` timeouts with bounded process-tree termination (no `KILL_ON_JOB_CLOSE`) and read-only worker recovery.
+- Preserve original read-only attributes across backup/replacement/rollback, clear read-only bits only on regular non-symlink files, retry transient Windows sharing locks (`WinError 5/32`), and reject file/directory collisions inside archives.
+- Add non-destructive generation-chain history inspection (`history` CLI/RPC and GUI history modal), structured diagnosis modals, backward loader-session isolation with UTF-8 BOM handling, and separate launcher log reporting (`.ue-installer/launch.log`).
+- Enforce an 8 MiB UTF-8 byte budget on GUI activity log retention, add strict catalog validation (`validate_catalog`), and add LRU/stale-part cache pruning in `Downloads`.
+- Forward CLI arguments safely from `Altiveil-Launch.exe`, guard null process starts and launcher error logging, unify `csc.exe` discovery, and verify written IL assemblies after `Mono.Cecil` patching.
+- Expand verification and packaging: subprocess `os._exit` crash-boundary tests, Go `Service` unit tests, `-race` and `FuzzClientCallFrames` fuzzing, boundary/property tests (`tests/test_properties.py`), packaged CLI replacement/rollback tests (`tools/test_packaged_cli.py`), expanded Ruff rules, deterministic source ZIP metadata, and opt-in catalog auditing (`tools/audit_catalog.py`).
+
 ## 0.4.3 — Bounded I/O and state recovery
 
 - Stream archive downloads to temporary files; enforce HTTPS and approved hosts on every redirect.

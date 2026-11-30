@@ -1,9 +1,10 @@
 # Contributing
 
 Use Python 3.12 x64, Go 1.26+ and Node.js 24+ on Windows. Create a virtual
-environment and install `requirements-build.txt`. Run `build.ps1` before
-submitting a change. Its tests use isolated fixtures and do not modify a real
-game. `tests/live_catalog.py` is an explicit opt-in network test.
+environment and install `requirements-build.txt`. Run `build.ps1` before submitting a change. Its tests use isolated fixtures and do
+not modify a real game. `tests/live_catalog.py` and `tools/audit_catalog.py` are
+explicit opt-in network tests; `tests/test_properties.py` also runs Hypothesis
+fuzzing when `hypothesis` is installed in a development environment.
 
 For GUI changes, build the Wails application and inspect the actual WebView2
 rendering at standard and enlarged DPI. Preserve keyboard access, text-only

@@ -4,6 +4,8 @@ import hashlib
 import urllib.request
 import os
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -147,11 +149,14 @@ class InstallerTests(unittest.TestCase):
         game = detect(self.root)
         game.unity = "6000.6.0f1"
         for source in set(load_catalog()["explorer_sources"]) - {"jettcodey-unity66"}:
-            with self.subTest(source=source), patch("ueinstaller.core.detect", return_value=game):
-                with patch("ueinstaller.core.Downloads") as downloads:
-                    with self.assertRaises(InstallerError):
-                        prepare(self.root, explorer_source=source)
-                    downloads.assert_not_called()
+            with (
+                self.subTest(source=source),
+                patch("ueinstaller.core.detect", return_value=game),
+                patch("ueinstaller.core.Downloads") as downloads,
+            ):
+                with self.assertRaises(InstallerError):
+                    prepare(self.root, explorer_source=source)
+                downloads.assert_not_called()
         self.assertFalse((self.root / "BepInEx").exists())
 
     def test_unity66_auto_selection_is_bounded_and_preserves_existing_loader(self):
@@ -449,9 +454,11 @@ class InstallerTests(unittest.TestCase):
     def test_directory_at_destination_blocks_all_writes(self):
         plan = self.plan({"a.txt": b"a", "b.txt": b"b"})
         (self.root / "b.txt").mkdir()
-        with patch("ueinstaller.core.running_game", return_value=False):
-            with self.assertRaises(InstallerError):
-                install(plan, log=lambda _: None)
+        with (
+            patch("ueinstaller.core.running_game", return_value=False),
+            self.assertRaises(InstallerError),
+        ):
+            install(plan, log=lambda _: None)
         self.assertFalse((self.root / "a.txt").exists())
 
     def test_rollback_does_not_treat_directory_as_missing(self):
@@ -470,12 +477,14 @@ class InstallerTests(unittest.TestCase):
         plan = self.plan({"custom.txt": b"installed"})
         with patch("ueinstaller.core.running_game", return_value=False):
             install(plan, replace=True, log=lambda _: None)
-            with patch(
-                "ueinstaller.core.shutil.copy2",
-                side_effect=lambda src, dst: Path(dst).write_bytes(b"corrupt"),
+            with (
+                patch(
+                    "ueinstaller.core.shutil.copy2",
+                    side_effect=lambda src, dst: Path(dst).write_bytes(b"corrupt"),
+                ),
+                self.assertRaises(InstallerError),
             ):
-                with self.assertRaises(InstallerError):
-                    rollback(self.root)
+                rollback(self.root)
         self.assertEqual(target.read_bytes(), b"installed")
         self.assertFalse(list(self.root.glob("*.ue-restore-*")))
 
@@ -501,9 +510,9 @@ class InstallerTests(unittest.TestCase):
         with (
             patch("ueinstaller.core.running_game", return_value=False),
             patch("ueinstaller.core.os.replace", side_effect=fail),
+            self.assertRaises(OSError),
         ):
-            with self.assertRaises(OSError):
-                install(plan, log=lambda _: None)
+            install(plan, log=lambda _: None)
         self.assertFalse((self.root / "a.txt").exists())
         self.assertFalse((self.root / "b.txt").exists())
 
@@ -598,9 +607,11 @@ class InstallerTests(unittest.TestCase):
             ("jettcodey", "bep5-mono", "v999"),
             ("sinai", "bep6-mono", "latest"),
         ):
-            with self.subTest(source=source, profile=profile, tag=tag):
-                with self.assertRaises(InstallerError):
-                    choose_explorer(game, profile, self.recipe, catalog, source, tag)
+            with (
+                self.subTest(source=source, profile=profile, tag=tag),
+                self.assertRaises(InstallerError),
+            ):
+                choose_explorer(game, profile, self.recipe, catalog, source, tag)
 
     def test_source_unity_limits_fail_closed(self):
         game = detect(self.root)
@@ -716,6 +727,268 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual((self.root / "a.txt").read_bytes(), b"first")
             rollback(self.root)
         self.assertEqual((self.root / "a.txt").read_bytes(), b"original")
+
+    def test_running_game_win32_snapshot_detects_python_and_nonexistent_exe(self):
+        from ueinstaller.core import running_game
+
+        self.assertTrue(running_game(Path(sys.executable)))
+        self.assertFalse(running_game(self.root / "DefinitelyNotRunningGame12345.exe"))
+
+    def test_copy_bounded_uses_read1_and_enforces_trickle_deadline(self):
+        import time
+
+        from ueinstaller.core import copy_bounded
+
+        class TrickleStream:
+            def __init__(self):
+                self.calls = 0
+
+            def read(self, _n=-1):
+                raise AssertionError("blocking read() should not be used when read1() exists")
+
+            def read1(self, _n=-1):
+                self.calls += 1
+                time.sleep(0.05)
+                return b"x"
+
+        out = io.BytesIO()
+        with self.assertRaisesRegex(InstallerError, "制限時間"):
+            copy_bounded(TrickleStream(), out, 1024, deadline=time.monotonic() + 0.08)
+
+    def test_hard_process_crash_boundaries_preserve_recoverability(self):
+        import textwrap
+
+        from ueinstaller.core import inspect_histories, sha
+
+        expected = {"existing.txt": b"orig", "second.txt": b"orig2"}
+        for name, body in expected.items():
+            (self.root / name).write_bytes(body)
+        expected_hashes = {name: sha(self.root / name) for name in expected}
+        plan_dir = Path(self.temp.name) / "crash-stage"
+        plan_dir.mkdir()
+        (plan_dir / "existing.txt").write_bytes(b"new1")
+        (plan_dir / "second.txt").write_bytes(b"new2")
+        (plan_dir / "added.txt").write_bytes(b"add1")
+
+        runner_path = Path(self.temp.name) / "crash_runner.py"
+        runner_path.write_text(
+            textwrap.dedent(
+                """
+                import hashlib
+                import os
+                import sys
+                from pathlib import Path
+                from unittest.mock import patch
+
+                sys.path.insert(0, os.getcwd())
+                import ueinstaller.core as core
+
+                root, stage, point = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+                game = core.Game(
+                    str(root),
+                    str(root / "Game.exe"),
+                    str(root / "Game_Data"),
+                    "mono",
+                    "x64",
+                    "2021.3.25f1",
+                    "bep5-mono",
+                )
+                files = [
+                    {
+                        "path": n,
+                        "action": "replace" if (root / n).exists() else "add",
+                        "before": core.sha(root / n) if (root / n).exists() else None,
+                        "after": core.sha(stage / n),
+                        "source": str(stage / n),
+                    }
+                    for n in ("existing.txt", "second.txt", "added.txt")
+                ]
+                plan = core.Plan(game, "bep5-mono", [], files, [], str(stage), "0" * 64)
+                real_write, real_replace = core.write_json, core.replace_with_retry
+                hits = {"r": 0}
+
+                def hook_write(p, v):
+                    if point == "before-installing-manifest" and v.get("status") == "installing":
+                        os._exit(42)
+                    if point == "before-installed" and v.get("status") == "installed":
+                        os._exit(42)
+                    res = real_write(p, v)
+                    if point == "after-installing-manifest" and v.get("status") == "installing":
+                        os._exit(42)
+                    return res
+
+                def hook_replace(s, d):
+                    res = real_replace(s, d)
+                    hits["r"] += 1
+                    if point == "mid-replace" and hits["r"] == 1:
+                        os._exit(42)
+                    return res
+
+                with (
+                    patch("ueinstaller.core.running_game", return_value=False),
+                    patch("ueinstaller.core.detect", return_value=game),
+                    patch(
+                        "ueinstaller.core.sha",
+                        side_effect=lambda p: "0" * 64
+                        if Path(p).name == "Game.exe"
+                        else hashlib.sha256(Path(p).read_bytes()).hexdigest(),
+                    ),
+                    patch("ueinstaller.core.write_json", side_effect=hook_write),
+                    patch("ueinstaller.core.replace_with_retry", side_effect=hook_replace),
+                ):
+                    core.install(plan, replace=True, log=lambda _: None)
+                """
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "Game.exe").write_bytes(b"MZ")
+        (self.root / "Game_Data").mkdir(exist_ok=True)
+        for boundary in (
+            "before-installing-manifest",
+            "after-installing-manifest",
+            "mid-replace",
+            "before-installed",
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(runner_path), str(self.root), str(plan_dir), boundary]
+            )
+            self.assertEqual(
+                proc.returncode, 42, f"boundary {boundary} exited with {proc.returncode}"
+            )
+            report = inspect_histories(self.root)
+            self.assertFalse(report["lock_active"])
+            if boundary in ("after-installing-manifest", "mid-replace", "before-installed"):
+                self.assertEqual(report["histories"][-1]["status"], "installing")
+            with patch("ueinstaller.core.running_game", return_value=False):
+                if any(h["status"] != "rolled-back" for h in report["histories"]):
+                    rollback(self.root)
+            for name, digest in expected_hashes.items():
+                self.assertEqual(sha(self.root / name), digest)
+            self.assertFalse((self.root / "added.txt").exists())
+
+    def test_readonly_files_can_be_backed_up_replaced_and_rolled_back(self):
+        from ueinstaller.core import ensure_writable, is_readonly_file
+
+        target = self.root / "readonly.txt"
+        target.write_bytes(b"before")
+        os.chmod(target, 0o444)
+        self.addCleanup(ensure_writable, target)
+        plan = self.plan({"readonly.txt": b"after", "added-ro.txt": b"new"})
+        os.chmod(plan.files[0]["source"], 0o444)
+        self.addCleanup(ensure_writable, plan.files[0]["source"])
+        with patch("ueinstaller.core.running_game", return_value=False):
+            install(plan, replace=True, log=lambda _: None)
+            self.assertEqual(target.read_bytes(), b"after")
+            rollback(self.root)
+        self.assertEqual(target.read_bytes(), b"before")
+        self.assertTrue(is_readonly_file(target))
+        self.assertFalse((self.root / "added-ro.txt").exists())
+
+    def test_zip_file_directory_collision_is_rejected(self):
+        for names in (
+            ["plugins/foo", "plugins/foo/bar.dll"],
+            ["plugins/foo/bar.dll", "plugins/foo"],
+        ):
+            archive = Path(self.temp.name) / f"collision-{len(names[0])}.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                for name in names:
+                    z.writestr(name, b"x")
+            with self.assertRaisesRegex(InstallerError, "衝突"):
+                unpack(
+                    archive,
+                    Path(self.temp.name) / f"out-{len(names[0])}",
+                    "explorer",
+                    self.recipe,
+                )
+
+    def test_inspect_histories_multigeneration_chain_has_no_false_drift(self):
+        from ueinstaller.core import inspect_histories
+
+        (self.root / "a.txt").write_bytes(b"v0")
+        with patch("ueinstaller.core.running_game", return_value=False):
+            install(self.plan({"a.txt": b"v1"}), replace=True, log=lambda _: None)
+            install(self.plan({"a.txt": b"v2"}), replace=True, log=lambda _: None)
+        report = inspect_histories(self.root)
+        self.assertEqual(len(report["histories"]), 2)
+        self.assertEqual(report["histories"][0]["issues"], [])
+        self.assertEqual(report["histories"][1]["issues"], [])
+
+    def test_diagnose_isolates_bom_and_large_appended_sessions_and_launch_log(self):
+        bep_log = self.root / "BepInEx/LogOutput.log"
+        bep_log.parent.mkdir()
+        old_session = (
+            "[Message:   BepInEx] BepInEx 5.4.23.6 - Game\nUnityExplorer 4.13.6 initialized.\n"
+        )
+        filler = "[Info   :   BepInEx] padding line for 600KB log\n" * 13000
+        new_session = "[Message:   BepInEx] BepInEx 5.4.23.6 - Game\n[Error  : UnityExplorer] Fatal load error\n"
+        bep_log.write_bytes(b"\xef\xbb\xbf" + (old_session + filler + new_session).encode("utf-8"))
+        launch_log = self.root / ".ue-installer/launch.log"
+        launch_log.parent.mkdir(parents=True)
+        launch_log.write_text(
+            "2026-11-30T01:00:00+00:00\nAlias cleanup failed: old\n"
+            "2026-11-30T02:00:00+00:00\nPID=123\nAlias=Z:\n",
+            encoding="utf-8",
+        )
+        result = diagnose(self.root)
+        self.assertEqual(len(result["logs"]), 1)
+        self.assertTrue(result["logs"][0]["session_isolated"])
+        self.assertFalse(result["logs"][0]["ui_initialized"])
+        self.assertEqual(result["logs"][0]["status"], "not-confirmed")
+        self.assertEqual(len(result["launchers"]), 1)
+        self.assertEqual(result["launchers"][0]["status"], "launcher-ok")
+
+    def test_bundled_catalog_passes_strict_validation(self):
+        self.assertEqual(load_catalog()["schema"], 1)
+
+    def test_validate_catalog_rejects_malformed_inputs(self):
+        from ueinstaller.core import validate_catalog
+
+        valid = load_catalog()
+        for bad in (
+            {"schema": True, "profiles": valid["profiles"], "explorer_repo": "a/b"},
+            {
+                "schema": 1,
+                "profiles": valid["profiles"],
+                "explorer_sources": {"x": {"repo": "bad", "tag": "t", "profiles": {}}},
+            },
+            {
+                "schema": 1,
+                "profiles": valid["profiles"],
+                "explorer_sources": {
+                    "x": {
+                        "repo": "a/b",
+                        "tag": "v1",
+                        "unity_from": [6000, 3],
+                        "unity_before": [6000, 3],
+                        "profiles": {"bep5-mono": {"sha256": "0" * 64}},
+                    }
+                },
+            },
+        ):
+            with self.assertRaises(InstallerError):
+                validate_catalog(bad)
+
+    def test_downloads_cache_prunes_stale_parts_and_evicts_lru_zip(self):
+        from ueinstaller.core import Downloads
+
+        cache = Path(self.temp.name) / "cache-gc"
+        cache.mkdir()
+        old_part = cache / "stale.part"
+        old_part.write_bytes(b"partial")
+        old_time = 1000000.0
+        os.utime(old_part, (old_time, old_time))
+        old_zip = cache / "old.zip"
+        old_zip.write_bytes(b"a" * 64)
+        os.utime(old_zip, (old_time, old_time))
+        fresh_zip = cache / "fresh.zip"
+        fresh_zip.write_bytes(b"b" * 64)
+
+        client = Downloads(cache=cache, log=lambda _: None)
+        self.assertFalse(old_part.exists())
+        client.MAX_CACHE_BYTES = 80
+        client.prune_cache(protect=fresh_zip)
+        self.assertFalse(old_zip.exists())
+        self.assertTrue(fresh_zip.exists())
 
 
 if __name__ == "__main__":

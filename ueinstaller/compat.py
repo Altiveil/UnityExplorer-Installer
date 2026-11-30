@@ -7,14 +7,32 @@ from pathlib import Path
 from .core import InstallerError, resources, safe_path, sha
 
 
+def find_csc(prefer_64bit=True):
+    windir = Path(os.environ.get("WINDIR", "C:/Windows"))
+    candidates = (
+        (
+            "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
+            "Microsoft.NET/Framework/v4.0.30319/csc.exe",
+        )
+        if prefer_64bit
+        else (
+            "Microsoft.NET/Framework/v4.0.30319/csc.exe",
+            "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
+        )
+    )
+    for rel in candidates:
+        path = windir / rel
+        if path.is_file():
+            return path
+    return None
+
+
 def apply_mono_path_launcher(game, files, stage, log):
     """Stage an ASCII-path launcher without changing the loader or game assemblies."""
     if os.name != "nt" or not Path(game.exe).name.isascii():
         raise InstallerError("起動パス互換処理にはWindowsとASCIIのゲームEXE名が必要です。")
-    csc = Path(os.environ.get("WINDIR", "C:/Windows")) / (
-        "Microsoft.NET/Framework/v4.0.30319/csc.exe"
-    )
-    if not csc.is_file():
+    csc = find_csc(prefer_64bit=False)
+    if csc is None:
         raise InstallerError("起動ランチャーの生成には.NET Framework 4が必要です。")
     work = stage / "mono-path-build"
     work.mkdir()
@@ -62,13 +80,10 @@ def apply_unity66_compat(game, files, stage, log):
         )
     work = stage / "unity66-build"
     work.mkdir()
-    csc = (
-        Path(os.environ.get("WINDIR", "C:/Windows"))
-        / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    )
+    csc = find_csc(prefer_64bit=True)
     cecil_rel = "MelonLoader/net35/Mono.Cecil.dll"
     cecil = files.get(cecil_rel, safe_path(game.root, cecil_rel))
-    if not csc.is_file() or not cecil.is_file():
+    if csc is None or not cecil.is_file():
         raise InstallerError(".NET Framework 4コンパイラーとMelonLoaderのMono.Cecilが必要です。")
     if sha(cecil) != "7ae470288fff4a402899c254d0a76cefef55877f5c54f96e83c797cc5bb6e2f6":
         raise InstallerError("処理に使用するMono.Cecilが検証済みMelonLoader配布物と一致しません。")
@@ -163,19 +178,11 @@ def apply_scene_compat(game, files, stage, log):
     work = stage / "compat-build"
     work.mkdir()
     source = resources() / "assets/Unity63SceneCompat.cs"
-    csc = (
-        Path(os.environ.get("WINDIR", "C:/Windows"))
-        / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    )
-    if not csc.exists():
-        csc = (
-            Path(os.environ.get("WINDIR", "C:/Windows"))
-            / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
-        )
+    csc = find_csc(prefer_64bit=True)
     cecil = files.get(
         "BepInEx/core/Mono.Cecil.dll", Path(game.root) / "BepInEx/core/Mono.Cecil.dll"
     )
-    if not csc.is_file() or not cecil.is_file():
+    if csc is None or not cecil.is_file():
         raise InstallerError(
             "互換修正には.NET Framework 4のcsc.exeとBepInEx同梱Mono.Cecilが必要です。"
         )

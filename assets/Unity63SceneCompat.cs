@@ -122,6 +122,44 @@ public static class Unity63SceneCompat
                 File.WriteAllText(args[2], "{\"getterReferences\":" + getters + ",\"fieldWrites\":" + matches.Count + "}");
                 File.WriteAllLines(args[2] + ".diff.txt", changes.ToArray());
             }
+            using (var verified = AssemblyDefinition.ReadAssembly(args[1]))
+            {
+                foreach (var type in AllTypes(verified.MainModule.Types))
+                foreach (var method in type.Methods.Where(m => m.HasBody))
+                {
+                    var valid = new HashSet<Instruction>(method.Body.Instructions);
+                    foreach (var ins in method.Body.Instructions)
+                    {
+                        var fr = ins.Operand as FieldReference;
+                        if (fr != null && fr.FullName == "System.Int32 UnityEngine.SceneManagement.Scene::m_Handle")
+                            throw new InvalidOperationException("Unpatched int32 Scene.m_Handle remains in " + method.FullName);
+                        if (ins.OpCode.FlowControl == FlowControl.Branch || ins.OpCode.FlowControl == FlowControl.Cond_Branch)
+                        {
+                            if (ins.OpCode.Code == Code.Switch)
+                            {
+                                var targets = ins.Operand as Instruction[];
+                                if (targets == null || targets.Any(t => t == null || !valid.Contains(t)))
+                                    throw new InvalidOperationException("Broken switch target in " + method.FullName);
+                            }
+                            else
+                            {
+                                var target = ins.Operand as Instruction;
+                                if (target == null || !valid.Contains(target))
+                                    throw new InvalidOperationException("Broken branch target in " + method.FullName);
+                            }
+                        }
+                    }
+                    foreach (var eh in method.Body.ExceptionHandlers)
+                    {
+                        if ((eh.TryStart != null && !valid.Contains(eh.TryStart)) ||
+                            (eh.TryEnd != null && !valid.Contains(eh.TryEnd)) ||
+                            (eh.HandlerStart != null && !valid.Contains(eh.HandlerStart)) ||
+                            (eh.HandlerEnd != null && !valid.Contains(eh.HandlerEnd)) ||
+                            (eh.FilterStart != null && !valid.Contains(eh.FilterStart)))
+                            throw new InvalidOperationException("Broken exception handler in " + method.FullName);
+                    }
+                }
+            }
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

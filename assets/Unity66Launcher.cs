@@ -68,11 +68,17 @@ internal static class Unity66Launcher
             var start = new ProcessStartInfo(Path.Combine(drive + "\\", name));
             start.WorkingDirectory = drive + "\\";
             start.UseShellExecute = false;
+            var forwarded = QuoteArguments(Environment.GetCommandLineArgs());
 #if !BEPINEX
-            start.Arguments = "--melonloader.hideconsole --melonloader.disablestartscreen";
+            start.Arguments = string.IsNullOrEmpty(forwarded)
+                ? "--melonloader.hideconsole --melonloader.disablestartscreen"
+                : "--melonloader.hideconsole --melonloader.disablestartscreen " + forwarded;
+#else
+            start.Arguments = forwarded;
 #endif
             using (var game = Process.Start(start))
             {
+                if (game == null) throw new InvalidOperationException("Failed to start game process.");
                 Log(root, DateTimeOffset.Now.ToString("o") + "\nPID=" + game.Id + "\nAlias=" + drive);
                 game.WaitForExit();
                 return game.ExitCode;
@@ -80,6 +86,15 @@ internal static class Unity66Launcher
         }
         catch (Exception error)
         {
+            try
+            {
+                if (!string.IsNullOrEmpty(root))
+                {
+                    var detail = (error.Message ?? "").Replace("\r", " ").Replace("\n", " ");
+                    Log(root, DateTimeOffset.Now.ToString("o") + " Launcher failed: " + error.GetType().FullName + ": " + detail);
+                }
+            }
+            catch { }
             MessageBox.Show(error.Message, "Altiveil UnityExplorer Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
@@ -91,5 +106,34 @@ internal static class Unity66Launcher
             if (locked) gameLock.ReleaseMutex();
             if (gameLock != null) gameLock.Dispose();
         }
+    }
+
+    private static string QuoteArguments(string[] args)
+    {
+        if (args == null || args.Length <= 1) return "";
+        var sb = new StringBuilder();
+        for (int i = 1; i < args.Length; i++)
+        {
+            if (i > 1) sb.Append(' ');
+            sb.Append(QuoteArgument(args[i]));
+        }
+        return sb.ToString();
+    }
+
+    private static string QuoteArgument(string arg)
+    {
+        if (arg.Length != 0 && arg.IndexOfAny(new[] { ' ', '\t', '\r', '\n', '\v', '"' }) == -1) return arg;
+        var sb = new StringBuilder();
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\') { backslashes++; }
+            else if (c == '"') { sb.Append('\\', backslashes * 2 + 1).Append('"'); backslashes = 0; }
+            else { if (backslashes > 0) { sb.Append('\\', backslashes); backslashes = 0; } sb.Append(c); }
+        }
+        if (backslashes > 0) sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
     }
 }

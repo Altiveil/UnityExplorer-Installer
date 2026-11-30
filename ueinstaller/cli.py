@@ -4,7 +4,16 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .core import asdict, detect, diagnose, install, prepare, resources, rollback
+from .core import (
+    asdict,
+    detect,
+    diagnose,
+    inspect_histories,
+    install,
+    prepare,
+    resources,
+    rollback,
+)
 
 
 def parser():
@@ -13,7 +22,7 @@ def parser():
     subs = p.add_subparsers(dest="command")
     subs.add_parser("gui", help="GUIを開く")
     subs.add_parser("licenses", help="同梱ライセンス全文をJSONで表示")
-    for name in ("inspect", "plan", "install", "diagnose", "rollback"):
+    for name in ("inspect", "plan", "install", "diagnose", "history", "rollback"):
         sub = subs.add_parser(name)
         sub.add_argument("path", help="ゲームEXEまたはゲームフォルダー")
         if name in ("plan", "install"):
@@ -88,7 +97,12 @@ def main(argv=None):
             root = Path(args.path).absolute()
             if root.is_file():
                 root = root.parent
-            result = diagnose(root) if args.command == "diagnose" else rollback(root)
+            if args.command == "diagnose":
+                result = diagnose(root)
+            elif args.command == "history":
+                result = inspect_histories(root)
+            else:
+                result = rollback(root)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except Exception as e:

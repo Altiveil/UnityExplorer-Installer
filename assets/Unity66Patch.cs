@@ -57,5 +57,27 @@ public static class Unity66Patch
             target.Write(args[2]);
             File.WriteAllText(args[2] + ".diff.txt", report.ToString());
         }
+        using (var check = AssemblyDefinition.ReadAssembly(args[2], new ReaderParameters { AssemblyResolver = resolver }))
+        {
+            var helper = check.MainModule.GetType("UniverseLib.Utility.UnityHelpers");
+            if (helper == null || helper.Methods.Count(m => m.Name == "GetHandle" || m.Name == "ToSceneHandle") != 2)
+                throw new InvalidOperationException("Patched UniverseLib verification failed.");
+            foreach (var method in helper.Methods.Where(m => m.HasBody))
+            {
+                var valid = new System.Collections.Generic.HashSet<Mono.Cecil.Cil.Instruction>(method.Body.Instructions);
+                foreach (var ins in method.Body.Instructions)
+                {
+                    if (ins.OpCode.FlowControl == Mono.Cecil.Cil.FlowControl.Branch ||
+                        ins.OpCode.FlowControl == Mono.Cecil.Cil.FlowControl.Cond_Branch)
+                    {
+                        var single = ins.Operand as Mono.Cecil.Cil.Instruction;
+                        var multi = ins.Operand as Mono.Cecil.Cil.Instruction[];
+                        if ((ins.OpCode.Code == Mono.Cecil.Cil.Code.Switch && (multi == null || multi.Any(t => t == null || !valid.Contains(t)))) ||
+                            (ins.OpCode.Code != Mono.Cecil.Cil.Code.Switch && (single == null || !valid.Contains(single))))
+                            throw new InvalidOperationException("Broken branch in patched helper " + method.FullName);
+                    }
+                }
+            }
+        }
     }
 }

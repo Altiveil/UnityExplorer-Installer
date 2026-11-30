@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Development dependency install failed' }
     npm run format:check
     if ($LASTEXITCODE -ne 0) { throw 'Frontend formatting check failed' }
-    foreach ($suite in @('test_core.py','test_worker.py')) {
+    foreach ($suite in @('test_core.py','test_worker.py','test_properties.py')) {
         & $Python -X utf8 -m unittest discover -s tests -p $suite -v
         if ($LASTEXITCODE -ne 0) { throw "Tests failed: $suite" }
     }
@@ -47,6 +47,8 @@ try {
     try {
         go test ./...
         if ($LASTEXITCODE -ne 0) { throw 'Go tests failed' }
+        go test -race ./internal/...
+        if ($LASTEXITCODE -ne 0) { throw 'Go race tests failed' }
         go vet ./...
         if ($LASTEXITCODE -ne 0) { throw 'Go vet failed' }
         go build -trimpath -tags production -ldflags '-s -w -H windowsgui' -o ..\dist\Altiveil-UnityExplorer.exe .
@@ -58,6 +60,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI license export failed' }
     $licenses = (Get-Content -LiteralPath 'build\cli-licenses.json' -Raw -Encoding UTF8 | ConvertFrom-Json).licenses
     if (!$licenses.Contains('Apache License') -or !$licenses.Contains('Python')) { throw 'CLI notices missing' }
+    & $Python tools\test_packaged_cli.py dist\ueinstall.exe
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI transaction test failed' }
     $guiTest = Start-Process -FilePath (Join-Path $PSScriptRoot 'dist\Altiveil-UnityExplorer.exe') -ArgumentList '--self-test','build\wails-self-test.json' -WindowStyle Hidden -Wait -PassThru
     if ($guiTest.ExitCode -ne 0) { throw 'Packaged host/engine test failed' }
     $report = Get-Content -LiteralPath 'build\wails-self-test.json' -Raw -Encoding UTF8 | ConvertFrom-Json

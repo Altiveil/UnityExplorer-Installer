@@ -1,10 +1,18 @@
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-include = ["ueinstaller/{__init__,core,compat,cli,worker}.py", "tests/test_{core,worker}.py", "tools/{wails_release,test_packaged_engine}.py", "launcher.py", "worker_launcher.py"]
+exclude = ["validation"]
+include = ["ueinstaller/{__init__,core,compat,cli,worker}.py", "tests/test_{core,worker,properties}.py", "tools/{wails_release,test_packaged_engine,test_packaged_cli,audit_catalog}.py", "launcher.py", "worker_launcher.py"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "S"]
+ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tools/wails_release.py" = ["E402"]
+"ueinstaller/core.py" = ["S310", "S603"]
+"ueinstaller/compat.py" = ["S603"]
+"tools/wails_release.py" = ["E402", "S603", "S607"]
+"tools/test_packaged_engine.py" = ["S603"]
+"tools/test_packaged_cli.py" = ["S603"]
+"tools/audit_catalog.py" = ["E402"]
+"tests/*.py" = ["S108", "S310", "S603"]

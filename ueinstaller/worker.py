@@ -14,7 +14,17 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .core import InstallerError, asdict, detect, diagnose, install, load_catalog, prepare, rollback
+from .core import (
+    InstallerError,
+    asdict,
+    detect,
+    diagnose,
+    inspect_histories,
+    install,
+    load_catalog,
+    prepare,
+    rollback,
+)
 
 PROTOCOL = 1
 MAX_REQUEST = 64 * 1024
@@ -90,7 +100,7 @@ class Session:
                 return install(plan, replace=args.get("replace", False), log=self.log)
             finally:
                 plan.cleanup()
-        if method in ("diagnose", "rollback"):
+        if method in ("diagnose", "history", "rollback"):
             path = args.get("path")
             if not isinstance(path, str) or not path.strip():
                 raise InstallerError("ゲームを選択してください。")
@@ -99,6 +109,8 @@ class Session:
                 root = root.parent
             if method == "diagnose":
                 return diagnose(root)
+            if method == "history":
+                return inspect_histories(root)
             if args.get("confirmed") is not True:
                 raise InstallerError("復元の確認が必要です。")
             self.discard()
